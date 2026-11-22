@@ -1,2 +1,3 @@
+/.well-known/atproto-did* /.well-known/atproto-did/index.txt 200
 /view/replay/*  /view/replay/:splat  200
 /*  /index.html  200
