@@ -1,0 +1,86 @@
+{
+	"$type": "com.atproto.lexicon.schema",
+	"defs": {
+		"main": {
+			"description": "Search for archives using, latest updates, URL or user. This operation does not write user records.",
+			"errors": [
+				{
+					"description": "No nonblank createdAfterDate, createdBeforeDate, uploadedAfterDate, uploadedBeforeDate, links, sameAs, tags, creator, or title was supplied.",
+					"name": "InvalidQuery"
+				}
+			],
+			"input": {
+				"encoding": "application/json",
+				"schema": {
+					"description": "Supply at least one nonblank createdAfterDate, createdBeforeDate, uploadedAfterDate, uploadedBeforeDate, links, sameAs, tags, creator, or title. Providers enforce this cross-field requirement.",
+					"properties": {
+						"createdAfterDate": {
+							"description": "Return sessions created after this date, specified in ISO 8601 format.",
+							"format": "datetime",
+							"type": "string"
+						},
+						"createdBeforeDate": {
+							"description": "Return sessions created before this date, specified in ISO 8601 format.",
+							"format": "datetime",
+							"type": "string"
+						},
+						"creator": {
+							"description": "Creator relevance hint, interpreted by the provider.",
+							"minLength": 1,
+							"type": "string"
+						},
+						"limit": {
+							"default": 25,
+							"description": "Maximum number of sessions to return in this page.",
+							"maximum": 100,
+							"minimum": 1,
+							"type": "integer"
+						},
+						"links": {
+							"description": "Return sessions that relate to external resources via links field.",
+							"minLength": 1,
+							"type": "string"
+						},
+						"offset": {
+							"default": 0,
+							"description": "Number of matching sessions to skip in the provider's ordered result set.",
+							"minimum": 0,
+							"type": "integer"
+						},
+						"sameAs": {
+							"description": "Return sessions that reference these URIs in the sameAs field. Can be an at:// URI or https:// URL.",
+							"minLength": 1,
+							"type": "string"
+						},
+						"tags": {
+							"description": "Return sessions with these tags. Multiple tags can be specified separated by commas.",
+							"minLength": 1,
+							"type": "string"
+						},
+						"title": {
+							"description": "Title relevance hint, interpreted by the provider.",
+							"minLength": 1,
+							"type": "string"
+						},
+						"uploadedAfterDate": {
+							"description": "Return sessions uploaded after this date, specified in ISO 8601 format.",
+							"format": "datetime",
+							"type": "string"
+						},
+						"uploadedBeforeDate": {
+							"description": "Return sessions uploaded before this date, specified in ISO 8601 format.",
+							"format": "datetime",
+							"type": "string"
+						}
+					},
+					"required": [],
+					"type": "object"
+				}
+			},
+			"type": "procedure"
+		}
+	},
+	"description": "Search for archives using, latest updates, URL or user. This operation does not write user records.",
+	"id": "at.archiving.listSessions",
+	"lexicon": 1
+}
