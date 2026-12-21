@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import type { RecorderErrorType } from "../../lib/archiving/recorderErrors";
   import { RECORDING_SCOPE } from "../../lib/archiving/recordingScope";
+  import { waitForRecordingWorker } from "../../lib/archiving/recorderLoader";
 
   /**
    * Whether the recorder writes `#url=...` into the SPA location.
@@ -16,9 +17,22 @@
     onPageLoaded: () => void;
     onFinish: () => void;
     onProxyError: (type: RecorderErrorType, status?: unknown) => void;
+    /** Called if the Recording_Worker never becomes active. */
+    onWorkerError?: (message: string) => void;
+    /** Resolves when the Recording_Worker is active. Injectable for tests. */
+    waitForWorker?: () => Promise<void>;
   };
 
-  let { coll, url, proxyPrefix, onPageLoaded, onFinish, onProxyError }: Props = $props();
+  let {
+    coll,
+    url,
+    proxyPrefix,
+    onPageLoaded,
+    onFinish,
+    onProxyError,
+    onWorkerError = (message: string) => console.error(message),
+    waitForWorker = () => waitForRecordingWorker(navigator.serviceWorker),
+  }: Props = $props();
 
   let container: HTMLDivElement;
   let el: (HTMLElement & { renderRoot?: ParentNode }) | null = null;
@@ -64,7 +78,23 @@
 
     container.appendChild(element);
 
+    // The element renders its iframe only once `inited` is true. Its own
+    // registration (via register-service-worker) waits for the window `load`
+    // event, which has already fired because this script is loaded on demand,
+    // so it never sets `inited`. ArchiverView has already registered the
+    // Recording_Worker; mark the element ready once that worker is active.
+    let disposed = false;
+    waitForWorker().then(
+      () => {
+        if (!disposed) element.inited = true;
+      },
+      (err: unknown) => {
+        if (!disposed) onWorkerError(err instanceof Error ? err.message : String(err));
+      },
+    );
+
     return () => {
+      disposed = true;
       element.removeEventListener("awp-finish", handleFinish);
       element.removeEventListener("rwp-page-loading", handlePageLoading);
       element.removeEventListener("live-proxy-url-error", handleProxyError);
@@ -76,3 +106,12 @@
 </script>
 
 <div class="recorder-host" bind:this={container}></div>
+
+<style>
+  /* The recorder element's own styles set its height to 100% of its parent,
+     so the parent needs a definite height or the iframe is 0px tall. */
+  .recorder-host {
+    height: 70vh;
+    min-height: 480px;
+  }
+</style>

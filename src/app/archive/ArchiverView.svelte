@@ -40,6 +40,7 @@
     onPageLoaded: () => void;
     onFinish: () => void;
     onProxyError: (type: RecorderErrorType, status?: unknown) => void;
+    onWorkerError?: (message: string) => void;
   }
   interface RecorderExports {
     getFrameWindow: () => Window | null;
@@ -257,6 +258,10 @@
     recorderMessage = recorderErrorMessage(type, status);
   }
 
+  function handleWorkerError(message: string) {
+    recorderMessage = `The recorder could not start: ${message}`;
+  }
+
   // ---------------------------------------------------------------------------
   // Finish
   // ---------------------------------------------------------------------------
@@ -435,6 +440,7 @@
             onPageLoaded={refreshPages}
             onFinish={finish}
             onProxyError={handleProxyError}
+            onWorkerError={handleWorkerError}
           />
         {/key}
       </div>

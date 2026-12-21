@@ -96,3 +96,51 @@ export async function registerRecordingWorker(container?: ServiceWorkerContainer
   }
   await container.register(RECORDING_SW_URL, { scope: RECORDING_SCOPE });
 }
+
+/**
+ * Resolves once the Recording_Worker registered at RECORDING_SCOPE is active.
+ *
+ * The page hosting the recorder is outside RECORDING_SCOPE, so
+ * `navigator.serviceWorker.ready` never resolves for it. This looks up the
+ * registration for the scope directly instead.
+ */
+export async function waitForRecordingWorker(
+  container?: ServiceWorkerContainer,
+  timeoutMs = 30_000,
+): Promise<void> {
+  if (!container) {
+    throw new Error("Service workers are not available in this browser or context");
+  }
+  // A relative clientURL is resolved against the page's base URL.
+  const registration = await container.getRegistration(RECORDING_SCOPE);
+  if (!registration) {
+    throw new Error(`No service worker is registered for ${RECORDING_SCOPE}`);
+  }
+  if (registration.active) return;
+
+  const pending = registration.installing ?? registration.waiting;
+  if (!pending) {
+    throw new Error(`The service worker for ${RECORDING_SCOPE} has no installing or waiting worker`);
+  }
+
+  const worker: ServiceWorker = pending;
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      worker.removeEventListener("statechange", onChange);
+      reject(new Error(`The service worker for ${RECORDING_SCOPE} did not activate in time`));
+    }, timeoutMs);
+    function onChange() {
+      if (worker.state === "activated") {
+        clearTimeout(timer);
+        worker.removeEventListener("statechange", onChange);
+        resolve();
+      } else if (worker.state === "redundant") {
+        clearTimeout(timer);
+        worker.removeEventListener("statechange", onChange);
+        reject(new Error(`The service worker for ${RECORDING_SCOPE} became redundant`));
+      }
+    }
+    worker.addEventListener("statechange", onChange);
+    onChange();
+  });
+}

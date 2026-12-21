@@ -5,6 +5,9 @@ import type { Plugin } from "vite";
 
 const PACKAGE_NAME = "@webrecorder/archivewebpage";
 
+/** Every recorder file is served under this path. */
+export const RECORDER_PATH_PREFIX = "/recorder/";
+
 export interface RecorderAsset {
   /** Path relative to the package directory. */
   source: string;
@@ -70,7 +73,19 @@ export function recorderAssets(packageDir?: string): Plugin {
       server.middlewares.use((req, res, next) => {
         const pathname = (req.url ?? "").split("?")[0];
         const asset = RECORDER_ASSETS.find((a) => `/${a.fileName}` === pathname);
-        if (!asset) return next();
+        if (!asset) {
+          // Unknown paths under /recorder/ (such as the recorder page's
+          // `replay/ui.js`) get a 404, not the SPA's index.html, so the
+          // recorder falls back to injecting awp-ui.js. Matches the
+          // `/recorder/*` rule in static/_redirects.
+          if (pathname.startsWith(RECORDER_PATH_PREFIX)) {
+            res.statusCode = 404;
+            res.setHeader("Content-Type", "text/plain");
+            res.end("Not found");
+            return;
+          }
+          return next();
+        }
         const d = dir();
         const file = path.join(d, asset.source);
         if (!existsSync(file)) {
