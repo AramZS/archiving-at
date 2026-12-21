@@ -17,7 +17,7 @@ export interface StrongRef {
   cid: string;
 }
 
-export interface ArchiveSessionRecord {
+export type ArchiveSessionRecord = {
   $type: 'at.archiving.session';
   title: string;
   archiveFile: BlobRef;
@@ -28,7 +28,7 @@ export interface ArchiveSessionRecord {
   bskyPostRef?: StrongRef;
   tags?: string[];
   uploadedAt?: string;
-}
+};
 
 // ---------------------------------------------------------------------------
 // API helpers

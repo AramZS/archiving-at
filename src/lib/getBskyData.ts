@@ -1,4 +1,5 @@
-import { Agent, type OAuthSession } from '@atproto/api'
+import { Agent } from '@atproto/api'
+import type { OAuthSession } from '@atproto/oauth-client-browser'
 import type { ProfileViewDetailed } from '@atproto/api/dist/client/types/app/bsky/actor/defs'
 
 export type RepoRecord = {
