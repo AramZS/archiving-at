@@ -84,7 +84,7 @@ src/
     UploadForm.svelte                  (modified: optional prefill prop, date handling)
   lib/
     dateNormalizer.ts                  (new: Date_Normalizer and helpers)
-    formValidation.ts                  (modified: parse check for the two date fields)
+    formValidation.ts                  (modified: parse check for the two date fields, case-insensitive .wacz extension check)
     validation.ts                      (modified: isValidSameAsUri accepts http://)
     archiveRecord.ts                   (not edited: resolveOriginalUrl follows isValidSameAsUri)
     archiving/
@@ -303,8 +303,9 @@ export function truncateGraphemes(text: string, maxGraphemes: number, maxBytes: 
 - `parsePageList` reads `json.pages` (an array), keeps entries that are objects with a non-empty string `id`, preserves order, and coerces `url` to `""` and `title` to `undefined` when they are not strings. Entries without a usable `id` are dropped (Requirement 6.2). Any other input shape returns `[]`.
 - `pageTitle`: the title truncated to 500 graphemes and 5000 UTF-8 bytes. If the result is empty or whitespace-only, the URL truncated the same way. The title is not otherwise altered. `UploadForm` already trims on submit.
 - `sameAsFor`: removes one trailing `/` if present.
-- `archiveDateFor`: a finite number, or a string that `Date.parse` accepts, giving an instant in the range 0000-01-01 to 9999-12-31 (UTC) becomes `new Date(ms).toISOString()`. Anything else becomes `fallback.toISOString()` (the Page_WACZ creation time).
-- `waczFileName`: `<host>-<YYYYMMDDTHHmmssZ>.wacz`, where `<host>` is the lower-cased page host with every character outside `[a-z0-9.-]` replaced by `-`, runs collapsed, cut to 100 characters, and `page` when empty or unparseable. The result is at most 255 characters, matches `/^[a-z0-9][a-z0-9.-]*\.wacz$/`, and contains no path separator.
+- `archiveDateFor`: a finite number, or a string that `Date.parse` accepts, giving an instant from 0001-01-01T00:00:00.000Z to 9998-12-31T23:59:59.999Z (UTC, the Archive_Date_Range) becomes `new Date(ms).toISOString()`. Anything else, including an instant outside that range, becomes the fallback (the Page_WACZ creation time) as `toISOString()`. If the fallback itself is outside the range, it is clamped to the nearest bound (`0001-01-01T00:00:00.000Z` or `9998-12-31T23:59:59.999Z`) first, so the result is always inside the range.
+  - Why the range is narrower than years 0000 to 9999: `toDatetimeLocal` returns `null` when the local year of the instant is outside 0000 to 9999. An instant in year 0000 or 9999 can have a local year of -1 or 10000 in a zone with a UTC offset (UTC-14 to UTC+14), which would leave the `datetime-local` field empty. Keeping every result at least one day inside both bounds (the largest offset is 14 hours) makes the local year stay within 0000 to 9999 in every time zone.
+- `waczFileName`: `<host>-<YYYYMMDDTHHmmssZ>.wacz`, where `<host>` is the lower-cased page host with every character outside `[a-z0-9.-]` replaced by `-`, runs collapsed, cut to 100 characters, and `page` when empty or unparseable. The host part is unchanged by the file-name decision (it stays lower-cased as implemented); only the set of allowed characters in a generated name now includes upper-case letters, so the `T` and `Z` of the timestamp are valid. The result is at most 255 characters, matches `/^[A-Za-z0-9][A-Za-z0-9.-]*\.wacz$/`, and contains no path separator.
 - `mapPageToPrefill` returns `{ title, sameAs: [sameAsFor(url)], archiveDateCreatedAt, archiveFile }`.
 
 ### `queueReducer.ts`
@@ -358,7 +359,7 @@ Local times that do not exist (daylight-saving gap) are resolved by the platform
 
 `isAtprotoDatetime` is the strict check used by tests: it matches `^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$`, rejects `-00:00`, and checks calendar validity.
 
-`toDatetimeLocal(iso, zone)` converts an instant to `YYYY-MM-DDTHH:mm:ss` in `zone` for display in the `datetime-local` input, or `null` if `iso` does not normalize.
+`toDatetimeLocal(iso, zone)` converts an instant to `YYYY-MM-DDTHH:mm:ss` in `zone` for display in the `datetime-local` input, or `null` if `iso` does not normalize or if the local year in `zone` is outside 0000 to 9999. `archiveDateFor` therefore stays inside the Archive_Date_Range (see its description in the Page_Mapper section).
 
 `resolveSubmitDate(value, prefillIso, zone)` returns `prefillIso` unchanged when `prefillIso` is not null and `value === toDatetimeLocal(prefillIso, zone)` (the user did not edit the field). Otherwise it returns `normalizeDateTime(value, zone)`.
 
@@ -374,6 +375,16 @@ if (fields.uploadedAt.trim() && normalizeDateTime(fields.uploadedAt.trim()) === 
 ```
 
 The empty-string error for `archiveDateCreatedAt` stays as it is. Existing tests use `2024-01-01T00:00:00`, which normalizes, so they are unaffected.
+
+`validateFormFields` also changes its archive-file extension fallback so that capital letters are accepted (Requirement 8.14). Today the check is `archiveFile.name.endsWith('.wacz')`. It becomes case-insensitive:
+
+```ts
+if (!ARCHIVE_MIME_TYPES.has(fields.archiveFile.type) && !fields.archiveFile.name.toLowerCase().endsWith('.wacz')) {
+  errors.archiveFile = 'Archive file must be a WARC, WARC+GZIP, WACZ, or ZIP file.';
+}
+```
+
+`.WACZ`, `.Wacz` and `Archive.Wacz` are accepted when the MIME type is not accepted. A name that does not end in `.wacz` in any letter case is still rejected in that situation. The size check, the accepted MIME types and the error message are unchanged, and no other character or file-name rule is added. This is what makes generated names with a capital `T` and `Z` consistent with the form's validation.
 
 ### `validation.ts` change and its effect on `archiveRecord.ts`
 
@@ -580,7 +591,7 @@ If the `projects` shape or the `browser` condition does not behave as described 
 | Name | Shape | Notes |
 |---|---|---|
 | Page list response | `{ pages: unknown[], size: number }` | Only `pages` is read. Entry fields used: `id`, `url`, `title`, `ts`. |
-| `ArchivedPage.ts` | epoch ms number, or an ISO string if the worker ever returns one | Anything not parseable falls back to the Page_WACZ creation time. |
+| `ArchivedPage.ts` | epoch ms number, or an ISO string if the worker ever returns one | Anything not parseable, or outside the Archive_Date_Range (0001-01-01T00:00:00.000Z to 9998-12-31T23:59:59.999Z), falls back to the Page_WACZ creation time. |
 | Page_WACZ | `Blob` then `File` | Type `application/wacz`, name from `waczFileName`, size at most 52,428,800 bytes. |
 | `proxyPrefix` | `string` | Passed to the element unmodified. |
 
@@ -600,8 +611,8 @@ Unchanged from `ArchiveSessionRecord` in `uploadSession.ts`. The only difference
 | `title` (non-blank) | `title`, cut to 500 graphemes and 5000 bytes |
 | `title` absent or blank | `title` = `url`, cut the same way |
 | `url` | `sameAs[0]` = `url` without one trailing `/` |
-| `ts` (valid) | `archiveDateCreatedAt` = `new Date(ts).toISOString()` |
-| `ts` absent or invalid | `archiveDateCreatedAt` = Page_WACZ creation time as ISO UTC |
+| `ts` (valid, inside the Archive_Date_Range) | `archiveDateCreatedAt` = `new Date(ts).toISOString()` |
+| `ts` absent, invalid or outside the range | `archiveDateCreatedAt` = Page_WACZ creation time as ISO UTC, clamped to the range |
 | downloaded Blob | `archiveFile` = `File(blob, waczFileName(...), { type: "application/wacz" })` |
 
 ### Date formats
@@ -633,7 +644,7 @@ Notes that apply to every property below:
 
 - Date properties use `fixedOffsetZone(minutes)` with generated offsets, so they do not depend on the machine's time zone or on daylight-saving rules.
 - Page properties use pages whose URL is an `http` or an `https` URL (finding F1).
-- Properties 1 to 7 use `src/lib/dateNormalizer.ts`. Properties 8 to 14 and 22 to 25 are pure functions with no environment. Properties 15 to 21 use `pageMapper.ts` and `validateFormFields`. Property 26 uses `isValidSameAsUri` and `resolveOriginalUrl`.
+- Properties 1 to 7 use `src/lib/dateNormalizer.ts`. Properties 8 to 14 and 22 to 25 are pure functions with no environment. Properties 15 to 21 use `pageMapper.ts` and `validateFormFields`. Property 26 uses `isValidSameAsUri` and `resolveOriginalUrl`. Property 27 uses `validateFormFields`.
 
 ### Property 1: Normalized local dates are valid atproto datetimes
 
@@ -727,7 +738,7 @@ Notes that apply to every property below:
 
 ### Property 16: Generated WACZ file names are valid
 
-*For any* page URL string (including unparseable ones, very long hosts, and non-ASCII hosts) and any valid date, `waczFileName` returns a string of 1 to 255 characters that ends in `.wacz`, matches `/^[a-z0-9][a-z0-9.-]*\.wacz$/`, and contains no `/` or `\`.
+*For any* page URL string (including unparseable ones, very long hosts, and non-ASCII hosts) and any valid date, `waczFileName` returns a string of 1 to 255 characters that ends in `.wacz`, matches `/^[A-Za-z0-9][A-Za-z0-9.-]*\.wacz$/`, and contains no `/` or `\`. The host part stays lower-cased; the regex allows capitals so that the `T` and `Z` of the timestamp match.
 
 **Validates: Requirements 6.5**
 
@@ -745,13 +756,13 @@ Notes that apply to every property below:
 
 ### Property 19: Archive date comes from `ts`, else from the creation time
 
-*For any* finite number or parseable date string `ts` that denotes an instant in years 0000 to 9999, `archiveDateFor(ts, fallback)` equals `new Date(ts).toISOString()` and satisfies `isAtprotoDatetime`. *For any* other value (undefined, `NaN`, infinities, out-of-range numbers, unparseable strings, other types), the result equals `fallback.toISOString()`.
+*For any* finite number or parseable date string `ts` that denotes an instant from 0001-01-01T00:00:00.000Z to 9998-12-31T23:59:59.999Z, `archiveDateFor(ts, fallback)` equals `new Date(ts).toISOString()` and satisfies `isAtprotoDatetime`. *For any* other value (undefined, `NaN`, infinities, numbers or strings denoting an instant outside that range, including years 0000 and 9999, unparseable strings, other types) and any `fallback` inside the range, the result equals `fallback.toISOString()`. *For any* `fallback` outside the range, the result is the nearest bound. *For any* `ts` and `fallback`, the result is inside the range, satisfies `isAtprotoDatetime`, and `toDatetimeLocal(result, zone)` is not `null` for every fixed-offset zone from UTC-14:00 to UTC+14:00. The generators draw `ts` and `fallback` from the range, from the two bounds and their neighbours (including the first and last millisecond of years 0000, 0001, 9998 and 9999), and from far outside it.
 
 **Validates: Requirements 7.4, 7.5**
 
 ### Property 20: Prefill from a valid page passes form validation
 
-*For any* page with a non-blank title of any length or a blank title, an `http` or `https` URL, and any `ts` (valid or not), and any Page_WACZ `File` of type `application/wacz` whose size is at most 52,428,800 bytes, `validateFormFields` applied to the `Prefill` (with the other fields at their empty defaults) returns no errors, and `prefill.archiveFile` is the same `File` object that was passed in. The same holds when `archiveDateCreatedAt` is replaced by `toDatetimeLocal(prefill.archiveDateCreatedAt)`.
+*For any* page with a non-blank title of any length or a blank title, an `http` or `https` URL, and any `ts` (valid, invalid, or outside the Archive_Date_Range), any fallback date (including one outside the range, which is clamped), and any Page_WACZ `File` of type `application/wacz` whose size is at most 52,428,800 bytes, `validateFormFields` applied to the `Prefill` (with the other fields at their empty defaults) returns no errors, and `prefill.archiveFile` is the same `File` object that was passed in. The same holds when `archiveDateCreatedAt` is replaced by `toDatetimeLocal(prefill.archiveDateCreatedAt, zone)`, which is never `null`, for the system zone and for every fixed-offset zone from UTC-14:00 to UTC+14:00.
 
 **Validates: Requirements 7.6, 7.8, 8.13, 10.3**
 
@@ -790,6 +801,12 @@ Notes that apply to every property below:
 *For any* string `s`, `isValidSameAsUri(s)` is true exactly when `s` starts with `at://`, `https://` or `http://` and is longer than that scheme. *For any* array of strings, `resolveOriginalUrl` returns the first element for which `isValidSameAsUri` is true, or `null` when there is none, so an `http://` element is returned on the same basis as an `https://` element.
 
 **Validates: Requirements 8.12, 8.13, 10.11**
+
+### Property 27: The `.wacz` extension is accepted in any letter case
+
+*For any* file name made of a base string and the extension `.wacz` in any combination of upper-case and lower-case letters, and any MIME type that is not in the accepted set, `validateFormFields` produces no `archiveFile` type error when the size is within the limit. *For any* file name that does not end in `.wacz` in any letter case, with a MIME type that is not in the accepted set, it produces the `archiveFile` type error. Examples that are always included: `a.wacz`, `a.WACZ`, `Archive.Wacz`, `archive.zip`, `archive.wacz.txt`.
+
+**Validates: Requirements 8.14, 10.12**
 
 ## Error Handling
 
@@ -837,7 +854,8 @@ Each property above is implemented by exactly one property test. Each test impor
 | File | Environment | Contents |
 |---|---|---|
 | `src/lib/dateNormalizer.test.ts` | node | Properties 1 to 7, plus examples: non-UTC fixed zone gives `Z`, `+05:30` and `Z` inputs keep the instant, `-00:00` rejected, leap day, year 0000 and 9999 boundaries, DST-gap input resolved by the system zone, and agreement of `systemZone` with `new Date(y, m-1, d, h, mi)`. |
-| `src/lib/formValidation.test.ts` (new cases added in a new file `formValidation.dates.test.ts` to leave the existing file untouched) | node | Property 5, Property 21, and the oversize-file example. |
+| `src/lib/formValidation.dates.test.ts` (new file; no `formValidation.test.ts` exists) | node | Property 5, Property 21, and the oversize-file example. |
+| `src/components/UploadForm.test.ts` (existing file, which already tests `validateFormFields` and has a `makeArchiveFile` helper; new cases added) | node | Property 27 and the extension examples: `.wacz`, `.WACZ`, `.Wacz` and `Archive.Wacz` with an unaccepted MIME type are accepted; `archive.zip`, `archive.wacz.txt` and `archive` with an unaccepted MIME type are rejected. The existing tests in the file stay unchanged and keep passing. |
 | `src/lib/archiving/corsProxy.test.ts` | node | Properties 8 to 10, plus the Requirement 10.1 examples: unset, empty, whitespace, valid override, `http://`, no trailing slash, not parseable. |
 | `src/lib/archiving/startUrl.test.ts` | node | Property 11, boundaries at 2048 and 2049, `javascript:` and `ftp:` examples. |
 | `src/lib/archiving/collId.test.ts` | node | Property 12. |
@@ -872,7 +890,7 @@ Components are mounted with `mount` and `flushSync` from `svelte`. The fake Reco
 
 - `pnpm test --run` must exit with code 0 with no network and no service worker. `src/test/noNetwork.ts` is loaded for every project and makes `fetch` and socket connections throw. Any test that needs `fetch` stubs it itself.
 - Component tests inject a fake `ServiceWorkerContainer` where needed. No test patches `navigator.serviceWorker` or `window.fetch` globally to reach the Recording_Worker API (Requirement 10.2).
-- The existing `src/**/*.test.ts` files stay in the Node project and are not edited, except where the `http://` acceptance forces it (`validation.test.ts`, `archiveRecord.test.ts`, `RecordViewer.test.ts`, listed above). No existing test asserts the old raw-date behaviour, so the date change needs no edit to them (Requirement 8.11).
+- The existing `src/**/*.test.ts` files stay in the Node project and are not edited, except where the `http://` acceptance forces it (`validation.test.ts`, `archiveRecord.test.ts`, `RecordViewer.test.ts`, listed above). `UploadForm.test.ts` receives new cases only, with no change to existing ones. No existing test asserts the old raw-date behaviour, so the date change needs no edit to them (Requirement 8.11).
 
 ### Manual smoke test (before release)
 

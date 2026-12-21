@@ -9,6 +9,7 @@ import {
   isValidAtUri,
   isFileSizeValid,
 } from './validation';
+import { normalizeDateTime } from './dateNormalizer';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -83,7 +84,7 @@ export function validateFormFields(fields: FormFields): Record<string, string> {
     // Validate that the file is one of the accepted MIME types, or falls back to
     // checking the filename extension for .wacz files (browsers often report an
     // empty or generic MIME type for WACZ files).
-    if (!ARCHIVE_MIME_TYPES.has(fields.archiveFile.type) && !fields.archiveFile.name.endsWith('.wacz')) {
+    if (!ARCHIVE_MIME_TYPES.has(fields.archiveFile.type) && !fields.archiveFile.name.toLowerCase().endsWith('.wacz')) {
       errors.archiveFile =
         'Archive file must be a WARC, WARC+GZIP, WACZ, or ZIP file.';
     } else if (!isFileSizeValid(fields.archiveFile, ARCHIVE_MAX_BYTES)) {
@@ -123,6 +124,13 @@ export function validateFormFields(fields: FormFields): Record<string, string> {
   // archiveDateCreatedAt: required
   if (!fields.archiveDateCreatedAt.trim()) {
     errors.archiveDateCreatedAt = 'Archive creation date is required.';
+  } else if (normalizeDateTime(fields.archiveDateCreatedAt.trim()) === null) {
+    errors.archiveDateCreatedAt = 'Archive creation date must be a valid date and time.';
+  }
+
+  // uploadedAt: optional; if non-blank, must parse
+  if (fields.uploadedAt.trim() && normalizeDateTime(fields.uploadedAt.trim()) === null) {
+    errors.uploadedAt = 'Original upload date must be a valid date and time.';
   }
 
   // tags: each tag ≤ 128 graphemes

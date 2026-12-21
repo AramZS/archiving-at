@@ -179,8 +179,14 @@ describe('RecordViewer — original URL derivation', () => {
   });
 
   it('skips invalid entries and returns the first valid one', () => {
-    expect(resolveOriginalUrl(['http://invalid.com', 'https://valid.com'])).toBe(
+    expect(resolveOriginalUrl(['ftp://invalid.com', 'https://valid.com'])).toBe(
       'https://valid.com'
+    );
+  });
+
+  it('returns an http:// entry as the original URL', () => {
+    expect(resolveOriginalUrl(['http://example.com/page'])).toBe(
+      'http://example.com/page'
     );
   });
 
@@ -192,8 +198,8 @@ describe('RecordViewer — original URL derivation', () => {
     expect(resolveOriginalUrl(undefined)).toBeNull();
   });
 
-  it('returns null when all entries are invalid (http://)', () => {
-    expect(resolveOriginalUrl(['http://a.com', 'http://b.com'])).toBeNull();
+  it('returns null when all entries are invalid (ftp://)', () => {
+    expect(resolveOriginalUrl(['ftp://a.com', 'ftp://b.com'])).toBeNull();
   });
 });
 

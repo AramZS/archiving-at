@@ -4,6 +4,7 @@
   import Callback, { type AuthResult } from "./auth/callback/Callback.svelte";
   import UploadView from './upload/UploadView.svelte';
   import RecordViewer from './view/RecordViewer.svelte';
+  import ArchiverView from './archive/ArchiverView.svelte';
   import type { OAuthSession } from '@atproto/oauth-client-browser';
   import { readSession, writeSession, clearSession } from '../lib/sessionStore';
   import { parseAtUri } from '../lib/archiveRecord';
@@ -39,6 +40,8 @@
   let recordsLoading = $state(false);
   let recordsError = $state<string | null>(null);
   let restoring = $state(false);
+  let authResolved = $state(false);
+  let pathname = $derived(path.split("?")[0]);
 
   // Viewer route params — derived from `path` so they stay correct for both
   // direct URL hits and in-app navigation via navigate().
@@ -52,35 +55,47 @@
   );
 
   async function initSession() {
-    const storedData = readSession();
-    if (!storedData) {
-      // No stored DID — show login page immediately
-      return;
-    }
-
-    restoring = true;
     try {
-      const { getOAuthClient } = await import("../lib/oauth");
-      const client = await getOAuthClient();
-      const restoredSession = await client.restore(storedData.did);
-      did = storedData.did;
-      displayName = storedData.displayName;
-      handle = storedData.handle;
-      avatar = storedData.avatar;
-      session = restoredSession;
-      restoring = false;
-      void loadActivityRecords(storedData.did);
-    } catch (err) {
-      console.error("[App] failed to restore session:", err);
-      clearSession(); // Should we really clear the session here? 
-      did = null;
-      displayName = null;
-      handle = null;
-      avatar = null;
-      session = null;
-      restoring = false;
+      const storedData = readSession();
+      if (!storedData) {
+        // No stored DID — show login page immediately
+        return;
+      }
+
+      restoring = true;
+      try {
+        const { getOAuthClient } = await import("../lib/oauth");
+        const client = await getOAuthClient();
+        const restoredSession = await client.restore(storedData.did);
+        did = storedData.did;
+        displayName = storedData.displayName;
+        handle = storedData.handle;
+        avatar = storedData.avatar;
+        session = restoredSession;
+        restoring = false;
+        void loadActivityRecords(storedData.did);
+      } catch (err) {
+        console.error("[App] failed to restore session:", err);
+        clearSession(); // Should we really clear the session here? 
+        did = null;
+        displayName = null;
+        handle = null;
+        avatar = null;
+        session = null;
+        restoring = false;
+      }
+    } finally {
+      authResolved = true;
     }
   }
+
+  // Signed-out visitors to /archive are sent home once auth state is known.
+  $effect(() => {
+    if (authResolved && !did && pathname === "/archive") {
+      history.replaceState({}, "", "/");
+      path = "/";
+    }
+  });
 
   $effect(() => {
     if (!isCallback) {
@@ -115,6 +130,7 @@
     console.log("[onAuthSuccess] did:", result.did);
     console.log("[onAuthSuccess] profile:", result.profile);
     did = result.did;
+    authResolved = true;
     displayName = result.profile?.displayName ?? null;
     handle = result.profile?.handle ?? null;
     avatar = result.profile?.avatar ?? null;
@@ -192,8 +208,12 @@
   <Callback onSuccess={onAuthSuccess} />
 {:else if restoring}
   <main class="center"><div class="card"><p>Restoring session…</p></div></main>
+{:else if !authResolved && pathname === '/archive'}
+  <main class="center"><div class="card"><p>Restoring session…</p></div></main>
 {:else if did && path === '/upload'}
   <UploadView {session} {navigate} />
+{:else if did && session && pathname === '/archive'}
+  <ArchiverView {session} {navigate} />
 {:else if path.startsWith('/view/') && !path.startsWith('/view/replay/')}
   <RecordViewer {navigate} rkey={viewerRkey} did={viewerDid} />
 {:else if did}
@@ -247,6 +267,7 @@
         <a href="https://webrecorder.net/archivewebpage/" target="_blank">Create WACZ Archives using Web Recorder</a>
         <br /><br />
       </div>
+      <button onclick={() => navigate('/archive')}>Archive a website</button>
       <button onclick={() => navigate('/upload')}>Upload Archive Session</button>
       <button onclick={signOut}>Sign out</button>
     </div>

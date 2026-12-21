@@ -3,29 +3,46 @@
   import { validateFormFields, initialFormState } from '../lib/formValidation';
   import { uploadBlob, resolveStrongRef, createArchiveSession } from '../lib/uploadSession';
   import type { BlobRef, ArchiveSessionRecord } from '../lib/uploadSession';
+  import { normalizeDateTime, resolveSubmitDate, toDatetimeLocal } from '../lib/dateNormalizer';
+  import type { Prefill } from '../lib/archiving/types';
 
   // ---------------------------------------------------------------------------
   // Props
   // ---------------------------------------------------------------------------
 
+  interface UploadPrefill {
+    values: Prefill;
+    onUploaded: (uri: string) => void;
+    onSkip: () => void;
+  }
+
   interface Props {
     session: OAuthSession;
     navigate: (to: string) => void;
+    prefill?: UploadPrefill;
   }
-  let { session, navigate }: Props = $props();
+  let { session, navigate, prefill }: Props = $props();
+
+  const STEP_TIMEOUT_MS = 60_000;
 
   // ---------------------------------------------------------------------------
   // State
   // ---------------------------------------------------------------------------
 
-  let title = $state('');
+  // svelte-ignore state_referenced_locally
+  let title = $state(prefill?.values.title ?? '');
   let description = $state('');
-  let archiveFile = $state<File | null>(null);
+  // svelte-ignore state_referenced_locally
+  let archiveFile = $state<File | null>(prefill?.values.archiveFile ?? null);
   let coverImage = $state<File | null>(null);
   let bskyPostRef = $state('');
-  let sameAs = $state<string[]>(['']);
+  // svelte-ignore state_referenced_locally
+  let sameAs = $state<string[]>(prefill ? [...prefill.values.sameAs] : ['']);
   let tags = $state<string[]>([]);
-  let archiveDateCreatedAt = $state('');
+  // svelte-ignore state_referenced_locally
+  let archiveDateCreatedAt = $state(
+    prefill ? (toDatetimeLocal(prefill.values.archiveDateCreatedAt) ?? '') : '',
+  );
   let uploadedAt = $state('');
   let submitting = $state(false);
   let submitError = $state<string | null>(null);
@@ -80,7 +97,33 @@
   // Submission
   // ---------------------------------------------------------------------------
 
+  /**
+   * Runs one network step. In prefill mode the step is limited to 60 s and
+   * failures are named; otherwise the call is passed through unchanged.
+   */
+  async function step<T>(name: string, fn: () => Promise<T>): Promise<T> {
+    if (!prefill) return fn();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        fn(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`timed out after ${STEP_TIMEOUT_MS / 1000} seconds`)),
+            STEP_TIMEOUT_MS,
+          );
+        }),
+      ]);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new Error(`${name} failed: ${message}`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function handleSubmit() {
+    if (submitting) return;
     submitting = true;
     submitError = null;
 
@@ -92,19 +135,24 @@
     try {
       // Upload archive blob (retain on retry)
       if (!archiveBlobRef) {
-        archiveBlobRef = await uploadBlob(session, archiveFile!);
+        const file = archiveFile!;
+        archiveBlobRef = await step('Uploading the archive file', () => uploadBlob(session, file));
       }
 
       // Upload cover image blob if provided (retain on retry)
       if (coverImage && !coverBlobRef) {
-        coverBlobRef = await uploadBlob(session, coverImage);
+        const cover = coverImage;
+        coverBlobRef = await step('Uploading the cover image', () => uploadBlob(session, cover));
       }
 
       // Resolve bskyPostRef strong ref if provided
       let resolvedBskyPostRef: { uri: string; cid: string } | undefined;
       if (bskyPostRef.trim()) {
         try {
-          resolvedBskyPostRef = await resolveStrongRef(session, bskyPostRef.trim());
+          const postRef = bskyPostRef.trim();
+          resolvedBskyPostRef = await step('Resolving the Bluesky post', () =>
+            resolveStrongRef(session, postRef),
+          );
         } catch (err) {
           errors = {
             ...errors,
@@ -115,13 +163,24 @@
         }
       }
 
+      // Normalize dates to RFC 3339 UTC (validation has already checked them)
+      const createdAtIso = resolveSubmitDate(
+        archiveDateCreatedAt,
+        prefill?.values.archiveDateCreatedAt ?? null,
+      );
+      const uploadedAtIso = uploadedAt.trim() ? normalizeDateTime(uploadedAt.trim()) : null;
+      if (createdAtIso === null || (uploadedAt.trim() && uploadedAtIso === null)) {
+        submitError = 'A date could not be read. Check the date fields.';
+        return;
+      }
+
       // Build the record
       const record: ArchiveSessionRecord = {
         $type: 'at.archiving.session',
         title: title.trim(),
         archiveFile: archiveBlobRef,
         sameAs: sameAs.filter((s) => s.trim() !== ''),
-        archiveDateCreatedAt,
+        archiveDateCreatedAt: createdAtIso,
       };
 
       if (description.trim()) record.description = description.trim();
@@ -130,11 +189,15 @@
       if (tags.filter((t) => t.trim()).length > 0) {
         record.tags = tags.filter((t) => t.trim() !== '');
       }
-      if (uploadedAt.trim()) record.uploadedAt = uploadedAt.trim();
+      if (uploadedAtIso) record.uploadedAt = uploadedAtIso;
 
       // Create the record
-      const uri = await createArchiveSession(session, record);
-      successUri = uri;
+      const uri = await step('Creating the record', () => createArchiveSession(session, record));
+      if (prefill) {
+        prefill.onUploaded(uri);
+      } else {
+        successUri = uri;
+      }
     } catch (err) {
       submitError = err instanceof Error ? err.message : 'An unexpected error occurred.';
     } finally {
@@ -184,7 +247,9 @@
   <main class="center">
     <div class="card form-card">
       <div class="form-header">
-        <button class="back-btn" onclick={() => navigate('/')}>← Back</button>
+        {#if !prefill}
+          <button class="back-btn" onclick={() => navigate('/')}>← Back</button>
+        {/if}
         <h1>Upload Archive Session</h1>
       </div>
 
@@ -362,7 +427,11 @@
               id="uploadedAt"
               type="datetime-local"
               bind:value={uploadedAt}
+              aria-describedby={errors.uploadedAt ? 'uploadedAt-error' : undefined}
             />
+            {#if errors.uploadedAt}
+              <p id="uploadedAt-error" class="field-error" role="alert">{errors.uploadedAt}</p>
+            {/if}
           </div>
         </section>
 
@@ -379,7 +448,11 @@
           <button type="submit" disabled={submitting}>
             {submitting ? 'Uploading…' : 'Upload Archive Session'}
           </button>
-          <button type="button" onclick={() => navigate('/')}>Cancel</button>
+          {#if prefill}
+            <button type="button" onclick={() => prefill.onSkip()}>Skip this page</button>
+          {:else}
+            <button type="button" onclick={() => navigate('/')}>Cancel</button>
+          {/if}
         </div>
 
       </form>

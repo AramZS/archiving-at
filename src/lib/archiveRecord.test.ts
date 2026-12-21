@@ -92,7 +92,7 @@ describe('resolveOriginalUrl', () => {
   });
 
   it('skips invalid entries and returns the first valid one', () => {
-    expect(resolveOriginalUrl(['http://bad.com', 'https://good.com'])).toBe(
+    expect(resolveOriginalUrl(['ftp://bad.com', 'https://good.com'])).toBe(
       'https://good.com'
     );
   });
@@ -102,7 +102,7 @@ describe('resolveOriginalUrl', () => {
   });
 
   it('returns null when all entries are invalid', () => {
-    expect(resolveOriginalUrl(['http://bad.com', 'ftp://worse.com'])).toBeNull();
+    expect(resolveOriginalUrl(['ftp://bad.com', 'ftp://worse.com'])).toBeNull();
   });
 
   it('returns null for undefined input', () => {
@@ -113,8 +113,12 @@ describe('resolveOriginalUrl', () => {
     expect(resolveOriginalUrl(['at://did:plc:abc/col/rk'])).toBe('at://did:plc:abc/col/rk');
   });
 
-  it('rejects http:// entries', () => {
-    expect(resolveOriginalUrl(['http://example.com'])).toBeNull();
+  it('accepts http:// entries', () => {
+    expect(resolveOriginalUrl(['http://example.com'])).toBe('http://example.com');
+  });
+
+  it('returns the first entry when http:// precedes https://', () => {
+    expect(resolveOriginalUrl(['http://a.com', 'https://b.com'])).toBe('http://a.com');
   });
 });
 
