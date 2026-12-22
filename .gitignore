@@ -21,3 +21,5 @@ testLast.html
 # Local Netlify folder
 .netlify
 .vscode
+
+reference/
