@@ -18,15 +18,14 @@ export function countGraphemes(str: string): number {
 }
 
 /**
- * Returns true if the string starts with `at://` or `https://`
- * and has non-empty content after the scheme.
+ * Returns true if the string starts with `at://`, `https://` or `http://`
+ * (case-sensitive) and has non-empty content after the scheme.
  */
 export function isValidSameAsUri(uri: string): boolean {
-  if (uri.startsWith('at://')) {
-    return uri.length > 'at://'.length;
-  }
-  if (uri.startsWith('https://')) {
-    return uri.length > 'https://'.length;
+  for (const scheme of ['at://', 'https://', 'http://']) {
+    if (uri.startsWith(scheme)) {
+      return uri.length > scheme.length;
+    }
   }
   return false;
 }

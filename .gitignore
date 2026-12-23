@@ -17,6 +17,7 @@ gh-pages
 gh-pages.pub
 testLast.html
 .env-json.json
+reference/
 
 # Local Netlify folder
 .netlify

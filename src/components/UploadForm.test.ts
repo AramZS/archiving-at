@@ -236,3 +236,58 @@ describe('Property 9: Form reset returns to initial empty state', () => {
     );
   });
 });
+
+// ---------------------------------------------------------------------------
+// Property 27: The `.wacz` extension is accepted in any letter case
+// Validates: Requirements 8.14, 10.12
+// ---------------------------------------------------------------------------
+
+describe('Property 27: The .wacz extension is accepted in any letter case', () => {
+  const TYPE_ERROR = 'Archive file must be a WARC, WARC+GZIP, WACZ, or ZIP file.';
+  const errorFor = (name: string, type: string) =>
+    validateFormFields(validBase({ archiveFile: new File([new Uint8Array(1)], name, { type }) })).archiveFile;
+
+  for (const type of ['', 'application/octet-stream']) {
+    for (const name of ['a.wacz', 'a.WACZ', 'a.Wacz', 'Archive.Wacz']) {
+      it(`accepts "${name}" with MIME type "${type}"`, () => {
+        expect(errorFor(name, type)).toBeUndefined();
+      });
+    }
+    for (const name of ['archive.zip', 'archive.wacz.txt', 'archive']) {
+      it(`rejects "${name}" with MIME type "${type}"`, () => {
+        expect(errorFor(name, type)).toBe(TYPE_ERROR);
+      });
+    }
+  }
+
+  // Feature: in-app-web-archiving, Property 27: The `.wacz` extension is accepted in any letter case
+  it('accepts any letter-case mapping of wacz', () => {
+    fc.assert(
+      fc.property(
+        fc.string({ maxLength: 20 }),
+        fc.array(fc.boolean(), { minLength: 4, maxLength: 4 }),
+        fc.constantFrom('', 'application/octet-stream'),
+        (base, flags, type) => {
+          const ext = [...'wacz'].map((c, i) => (flags[i] ? c.toUpperCase() : c)).join('');
+          expect(errorFor(`${base}.${ext}`, type)).toBeUndefined();
+        },
+      ),
+      { numRuns: 100 },
+    );
+  });
+
+  // Feature: in-app-web-archiving, Property 27: The `.wacz` extension is accepted in any letter case
+  it('rejects names not ending in .wacz in any case', () => {
+    fc.assert(
+      fc.property(
+        fc.string({ maxLength: 20 }),
+        fc.constantFrom('', 'application/octet-stream'),
+        (name, type) => {
+          fc.pre(!name.toLowerCase().endsWith('.wacz'));
+          expect(errorFor(name, type)).toBe(TYPE_ERROR);
+        },
+      ),
+      { numRuns: 100 },
+    );
+  });
+});

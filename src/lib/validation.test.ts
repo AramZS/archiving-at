@@ -6,6 +6,7 @@ import {
   isValidAtUri,
   isFileSizeValid,
 } from './validation';
+import { resolveOriginalUrl } from './archiveRecord';
 
 // ---------------------------------------------------------------------------
 // Unit tests
@@ -35,13 +36,16 @@ describe('isValidSameAsUri', () => {
     expect(isValidSameAsUri('https://example.com')).toBe(true);
   });
 
-  it('returns false for an http:// URI', () => {
-    expect(isValidSameAsUri('http://example.com')).toBe(false);
+  it('returns true for an http:// URI', () => {
+    expect(isValidSameAsUri('http://example.com')).toBe(true);
   });
 
-  it('returns false for an empty string', () => {
-    expect(isValidSameAsUri('')).toBe(false);
-  });
+  it.each(['http://', 'https://', 'at://', ''])(
+    'returns false for the bare scheme or empty string %j',
+    (value) => {
+      expect(isValidSameAsUri(value)).toBe(false);
+    }
+  );
 });
 
 describe('isValidAtUri', () => {
@@ -148,11 +152,15 @@ describe('Property 4: isFileSizeValid returns correct result for any size/maxByt
  * Property 5: sameAs URI validation
  * Validates: Requirements 5.5
  */
-describe('Property 5: isValidSameAsUri returns true iff scheme is at:// or https:// with non-empty content', () => {
-  it('returns false for arbitrary strings that do not start with at:// or https://', () => {
+describe('Property 5: isValidSameAsUri returns true iff scheme is at://, https:// or http:// with non-empty content', () => {
+  it('returns false for arbitrary strings that do not start with at://, https:// or http://', () => {
     fc.assert(
       fc.property(fc.string(), (s) => {
-        if (!s.startsWith('at://') && !s.startsWith('https://')) {
+        if (
+          !s.startsWith('at://') &&
+          !s.startsWith('https://') &&
+          !s.startsWith('http://')
+        ) {
           expect(isValidSameAsUri(s)).toBe(false);
         }
       }),
@@ -163,7 +171,10 @@ describe('Property 5: isValidSameAsUri returns true iff scheme is at:// or https
   it('returns true for strings constructed as scheme + non-empty content', () => {
     fc.assert(
       fc.property(
-        fc.tuple(fc.constantFrom('at://', 'https://'), fc.string({ minLength: 1 })),
+        fc.tuple(
+          fc.constantFrom('at://', 'https://', 'http://'),
+          fc.string({ minLength: 1 })
+        ),
         ([scheme, content]) => {
           expect(isValidSameAsUri(scheme + content)).toBe(true);
         }
@@ -206,6 +217,55 @@ describe('Property 6: isValidAtUri returns true iff string matches at://<authori
           expect(isValidAtUri(uri)).toBe(true);
         }
       ),
+      { numRuns: 100 }
+    );
+  });
+});
+
+/**
+ * Feature: in-app-web-archiving, Property 26: `sameAs` scheme acceptance, and the original URL follows it
+ * Validates: Requirements 8.12, 8.13, 10.11
+ */
+describe('Property 26: sameAs scheme acceptance, and the original URL follows it', () => {
+  const schemes = ['at://', 'https://', 'http://'];
+
+  it('accepts exactly the strings with an allowed scheme and non-empty remainder', () => {
+    fc.assert(
+      fc.property(fc.string(), (s) => {
+        const expected = schemes.some(
+          (scheme) => s.startsWith(scheme) && s.length > scheme.length
+        );
+        expect(isValidSameAsUri(s)).toBe(expected);
+      }),
+      { numRuns: 100 }
+    );
+  });
+
+  it('accepts scheme + content and rejects a bare scheme or a changed-case scheme', () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...schemes),
+        fc.string({ minLength: 1 }),
+        (scheme, content) => {
+          expect(isValidSameAsUri(scheme + content)).toBe(true);
+          expect(isValidSameAsUri(scheme)).toBe(false);
+          expect(isValidSameAsUri(scheme.toUpperCase() + content)).toBe(false);
+        }
+      ),
+      { numRuns: 100 }
+    );
+  });
+
+  it('resolveOriginalUrl returns the first valid element, or null', () => {
+    const entry = fc.oneof(
+      fc.string(),
+      fc.tuple(fc.constantFrom(...schemes, 'ftp://'), fc.string()).map(([a, b]) => a + b)
+    );
+    fc.assert(
+      fc.property(fc.array(entry, { maxLength: 8 }), (list) => {
+        const first = list.find((u) => isValidSameAsUri(u));
+        expect(resolveOriginalUrl(list)).toBe(first ?? null);
+      }),
       { numRuns: 100 }
     );
   });
